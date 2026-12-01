@@ -102,6 +102,12 @@ label{display:block;font-size:15px;color:var(--mute);margin:12px 0 4px}
 .mon div span{position:absolute;bottom:-20px;left:50%;transform:translateX(-50%);font-size:13px;color:var(--mute)}
 #toast{position:fixed;top:calc(18px + env(safe-area-inset-top));left:50%;transform:translate(-50%,-90px);background:var(--ink);color:#fff;padding:10px 22px;border-radius:30px;z-index:50;transition:transform .5s cubic-bezier(.2,1.3,.4,1)}
 #toast.show{transform:translate(-50%,0)}
+.spin{display:inline-block;width:15px;height:15px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:9px}
+.btn:disabled{opacity:.65;pointer-events:none}
+.okv{text-align:center;padding:34px 0 26px}.okv svg{width:88px;height:88px;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.okv .ckc{stroke-dasharray:151;stroke-dashoffset:151;animation:dr .6s forwards}.okv .ckp{stroke-dasharray:44;stroke-dashoffset:44;animation:dr .4s .5s forwards}
+.okv h2{animation:rise .6s .6s both}
+@keyframes dr{to{stroke-dashoffset:0}}
 .empty{text-align:center;color:var(--mute);padding:40px 0}
 .in{animation:fi .5s both}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -127,7 +133,7 @@ const T=()=>fmt(new Date());
 const nt=n=>'NT$ '+Number(n||0).toLocaleString();
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 const st=b=>{if(b.paidDate)return'paid';const d=(new Date(b.dueDate)-new Date(T()))/864e5;return d<0?'over':d<=7?'soon':'wait'};
-let bills=[],tab='home',pw=sessionStorage.getItem('pw')||'',F={q:'',y:'all',c:'all',s:'all'},cur=null;
+let busy=false,draftId='',bills=[],tab='home',pw=sessionStorage.getItem('pw')||'',F={q:'',y:'all',c:'all',s:'all'},cur=null;
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||'';localStorage.setItem(k,v)}catch(e){return ''}};
 const api=()=>LS('api');
 
@@ -209,7 +215,7 @@ function set(){
 
 /* ---------- 編輯表單 ---------- */
 function edit(id){
-  cur=id?bills.find(b=>b.id===id):null;const b=cur||{category:'水費',month:T().slice(0,7),dueDate:T(),repeat:'0',amount:'',paidDate:'',invoiceNo:'',note:''},d=pw?'':'disabled';
+  cur=id?bills.find(b=>b.id===id):null;busy=false;draftId=uid();const b=cur||{category:'水費',month:T().slice(0,7),dueDate:T(),repeat:'0',amount:'',paidDate:'',invoiceNo:'',note:''},d=pw?'':'disabled';
   if(!cur&&!pw)return login();
   open(`<h2>${cur?(pw?'編輯帳單':'帳單內容'):'新增帳單'}</h2>
   <label>項目</label><select id="f1" ${d}>${Object.keys(CATS).map(c=>`<option ${b.category==c?'selected':''}>${c}</option>`)}</select>
@@ -219,16 +225,28 @@ function edit(id){
   <label>發票號碼</label><input id="f5" value="${b.invoiceNo}" placeholder="例如 AB-12345678" ${d}>
   <label>重複週期（繳費後自動建立下一期）</label><select id="f6" ${d}>${[['0','不重複'],['1','每月'],['2','每兩個月'],['12','每年']].map(([v,t])=>`<option value="${v}" ${b.repeat==v?'selected':''}>${t}</option>`)}</select>
   <label>備註</label><textarea id="f7" rows="2" ${d}>${b.note}</textarea>
-  ${pw?`<button class="btn g" onclick="$('#f4').value=T()">✓ 標記今天已繳</button><button class="btn" onclick="save()">儲存</button>${cur?'<button class="btn d" onclick="del()">刪除</button>':''}`:'<button class="btn g" onclick="login()">登入後可編輯</button>'}`);
+  ${pw?`<button class="btn g" onclick="$('#f4').value=T()">✓ 標記今天已繳</button><button class="btn" id="sv" onclick="save()">儲存</button>${cur?'<button class="btn d" id="dl" onclick="del()">刪除</button>':''}`:'<button class="btn g" onclick="login()">登入後可編輯</button>'}`);
 }
+const spin=t=>`<span class="spin"></span>${t}`;
+function okv(t,c){$('#panel').innerHTML=`<div class="okv"><svg viewBox="0 0 52 52" stroke="${c}"><circle class="ckc" cx="26" cy="26" r="24"/><path class="ckp" d="M15 27l8 8 15-17"/></svg><h2 style="margin:14px 0 0">${t}</h2></div>`;setTimeout(close,1300)}
 async function save(){
-  const b={id:cur?cur.id:uid(),category:$('#f1').value,month:$('#f8').value,amount:$('#f2').value,dueDate:$('#f3').value,paidDate:$('#f4').value,invoiceNo:$('#f5').value.trim(),repeat:$('#f6').value,note:$('#f7').value.trim(),updatedAt:T()};
+  if(busy)return;
+  const b={id:cur?cur.id:draftId,category:$('#f1').value,month:$('#f8').value,amount:$('#f2').value,dueDate:$('#f3').value,paidDate:$('#f4').value,invoiceNo:$('#f5').value.trim(),repeat:$('#f6').value,note:$('#f7').value.trim(),updatedAt:T()};
   if(!b.amount||!b.dueDate||!b.month)return toast('請填寫帳款月份、金額與應繳日期');
-  const r=await call('save',{bill:b});if(!r.ok){if(/密碼/.test(r.err))out();return toast(r.err)}
-  if(b.paidDate&&+b.repeat&&(!cur||!cur.paidDate)){const d=new Date(b.dueDate+'T00:00');d.setMonth(d.getMonth()+ +b.repeat);const [yy,mm]=b.month.split('-'),nm=fmt(new Date(+yy,+mm-1+ +b.repeat,1)).slice(0,7);await call('save',{bill:{...b,id:uid(),month:nm,dueDate:fmt(d),paidDate:'',invoiceNo:''}})}
-  close();toast(b.paidDate?'🌿 已記錄繳費':'已儲存');load();
+  busy=true;const sv=$('#sv'),dl=$('#dl');sv.disabled=true;sv.innerHTML=spin('儲存中…');if(dl)dl.disabled=true;
+  const r=await call('save',{bill:b});
+  if(!r.ok){busy=false;sv.disabled=false;sv.textContent='儲存';if(dl)dl.disabled=false;if(/密碼/.test(r.err||''))out();return toast(r.err||'儲存失敗，請再試一次')}
+  const nid='n_'+b.id;
+  if(b.paidDate&&+b.repeat&&(!cur||!cur.paidDate)&&!bills.some(x=>x.id===nid)){const d=new Date(b.dueDate+'T00:00');d.setMonth(d.getMonth()+ +b.repeat);const [yy,mm]=b.month.split('-'),nm=fmt(new Date(+yy,+mm-1+ +b.repeat,1)).slice(0,7);await call('save',{bill:{...b,id:nid,month:nm,dueDate:fmt(d),paidDate:'',invoiceNo:''}})}
+  okv(b.paidDate?'已記錄繳費':'儲存成功','#5f8f86');load();
 }
-async function del(){if(!confirm('確定刪除這筆紀錄？'))return;const r=await call('del',{id:cur.id});close();toast(r.ok?'已刪除':r.err);load()}
+async function del(){
+  if(busy||!confirm('確定刪除這筆紀錄？'))return;
+  busy=true;const dl=$('#dl'),sv=$('#sv');dl.disabled=true;sv.disabled=true;dl.innerHTML=spin('刪除中…');
+  const r=await call('del',{id:cur.id});
+  if(!r.ok){busy=false;dl.disabled=false;sv.disabled=false;dl.textContent='刪除';return toast(r.err||'刪除失敗，請再試一次')}
+  okv('已刪除','#c27c8a');load();
+}
 
 /* ---------- 登入 ---------- */
 function login(){open(`<h2>輸入密碼</h2><div class="mute">登入後即可新增與編輯${api()?'':'（示範模式預設密碼 1234）'}</div><label>密碼</label><input id="pp" type="password" onkeydown="if(event.key==='Enter')doLogin()"><button class="btn" onclick="doLogin()">登入</button>`);setTimeout(()=>$('#pp').focus(),400)}
